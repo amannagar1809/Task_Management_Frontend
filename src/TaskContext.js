@@ -1,59 +1,154 @@
-import React, { createContext, useContext, useReducer } from 'react';
+import React, { createContext, useContext, useState, useEffect } from 'react';
 
-// Initial state
-const initialState = {
-  tasks: [],
-};
+const API_BASE = 'https://task-management-backend-z5dg.onrender.com/api';
 
-// Action types
-const ADD_TASK = 'ADD_TASK';
-const REMOVE_TASK = 'REMOVE_TASK';
-const TOGGLE_TASK = 'TOGGLE_TASK';
-
-// Reducer
-function taskReducer(state, action) {
-  switch (action.type) {
-    case ADD_TASK:
-      return {
-        ...state,
-        tasks: [...state.tasks, { id: Date.now(), text: action.payload, completed: false }],
-      };
-    case REMOVE_TASK:
-      return {
-        ...state,
-        tasks: state.tasks.filter(task => task.id !== action.payload),
-      };
-    case TOGGLE_TASK:
-      return {
-        ...state,
-        tasks: state.tasks.map(task =>
-          task.id === action.payload ? { ...task, completed: !task.completed } : task
-        ),
-      };
-    default:
-      return state;
-  }
-}
-
-// Create context
 const TaskContext = createContext();
 
-// Provider component
 export function TaskProvider({ children }) {
-  const [state, dispatch] = useReducer(taskReducer, initialState);
+  const [tasks, setTasks] = useState([]);
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [pagination, setPagination] = useState({ currentPage: 1, totalPages: 1 });
 
-  const addTask = (text) => dispatch({ type: ADD_TASK, payload: text });
-  const removeTask = (id) => dispatch({ type: REMOVE_TASK, payload: id });
-  const toggleTask = (id) => dispatch({ type: TOGGLE_TASK, payload: id });
+  // Authentication
+  const login = async (email, password) => {
+    const res = await fetch(`${API_BASE}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      localStorage.setItem('token', data.token);
+      setUser(data.user);
+      return true;
+    }
+    throw new Error(data.error);
+  };
+
+  const register = async (username, email, password) => {
+    const res = await fetch(`${API_BASE}/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, email, password })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      localStorage.setItem('token', data.token);
+      setUser(data.user);
+      return true;
+    }
+    throw new Error(data.error);
+  };
+
+  const logout = () => {
+    localStorage.removeItem('token');
+    setUser(null);
+    setTasks([]);
+  };
+
+  // Tasks
+  const fetchTasks = async (page = 1) => {
+    if (!user) return;
+    setLoading(true);
+    const token = localStorage.getItem('token');
+    const res = await fetch(`${API_BASE}/tasks?page=${page}`, {
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    const data = await res.json();
+    if (res.ok) {
+      setTasks(data.tasks);
+      setPagination({ currentPage: data.currentPage, totalPages: data.totalPages });
+    }
+    setLoading(false);
+  };
+
+  const addTask = async (taskData) => {
+    const token = localStorage.getItem('token');
+    const res = await fetch(`${API_BASE}/tasks`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify(taskData)
+    });
+    if (res.ok) {
+      fetchTasks(pagination.currentPage);
+    }
+  };
+
+  const updateTask = async (id, taskData) => {
+    const token = localStorage.getItem('token');
+    const res = await fetch(`${API_BASE}/tasks/${id}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${token}`
+      },
+      body: JSON.stringify(taskData)
+    });
+    if (res.ok) {
+      fetchTasks(pagination.currentPage);
+    }
+  };
+
+  const deleteTask = async (id) => {
+    if (!window.confirm('Are you sure you want to delete this task?')) return;
+    const token = localStorage.getItem('token');
+    const res = await fetch(`${API_BASE}/tasks/${id}`, {
+      method: 'DELETE',
+      headers: { 'Authorization': `Bearer ${token}` }
+    });
+    if (res.ok) {
+      fetchTasks(pagination.currentPage);
+    }
+  };
+
+  // Check if user is logged in on mount
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    if (token) {
+      fetch(`${API_BASE}/auth/me`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      })
+      .then(res => res.json())
+      .then(data => {
+        if (data.user) {
+          setUser(data.user);
+        } else {
+          localStorage.removeItem('token');
+        }
+      });
+    }
+  }, []);
+
+  // Fetch tasks when user changes
+  useEffect(() => {
+    if (user) {
+      fetchTasks();
+    }
+  }, [user]);
 
   return (
-    <TaskContext.Provider value={{ tasks: state.tasks, addTask, removeTask, toggleTask }}>
+    <TaskContext.Provider value={{
+      tasks,
+      user,
+      loading,
+      pagination,
+      login,
+      register,
+      logout,
+      fetchTasks,
+      addTask,
+      updateTask,
+      deleteTask
+    }}>
       {children}
     </TaskContext.Provider>
   );
 }
 
-// Custom hook to use the TaskContext
 export function useTasks() {
   const context = useContext(TaskContext);
   if (!context) {
